@@ -1,146 +1,132 @@
-<!--
-BADGES (ONLY FOR PUBLIC REPOS)
-<p align="center">
-<a href="https://github.com/antodiazcano/template-project/actions/workflows/ci.yml">
-  <img src="https://github.com/antodiazcano/template-project/actions/workflows/ci.yml/badge.svg" alt="CI">
-</a>
-  <img src="https://img.shields.io/badge/python-%3E%3D3.12-blue">
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
-</p>
--->
+# 🎙️ Agente de Voz
 
-# template-project
+Agente conversacional de voz en consola para Linux. Graba el micrófono con SoX,
+transcribe localmente en CPU con `faster-whisper` y cuantización `int8`, detecta el
+fin del turno con muletillas y Jev (TypeSafe), consulta al LLM mediante OpenAI y
+reproduce la respuesta de `edge-tts` con PipeWire.
 
-## What to do at first
+**Micrófono → grabación WAV → STT → VAD → LLM → TTS → reproducción**
 
-Install the project and its development dependencies with:
+## Requisitos
 
-    uv sync
+- Python **3.12 o superior** y [uv](https://docs.astral.sh/uv/getting-started/installation/).
+- Una sesión Linux con PipeWire activo, micrófono y salida de audio disponibles.
+- Los comandos `rec` (SoX) y `pw-play` (PipeWire).
+- Claves de API de OpenAI y TypeSafe, y conexión a los servicios de detección de
+  fin de turno, LLM y síntesis de voz.
 
-This creates the `.venv` virtual environment automatically. To use a specific
-Python version, install and pin it before syncing:
+En Ubuntu/Debian, instala las herramientas de audio:
 
-    uv python install 3.13
-    uv python pin 3.13
-    uv sync
+```bash
+sudo apt-get install sox libsox-fmt-alsa pipewire-bin
+```
 
-Activating the environment is optional because commands can be run through
-`uv run`. To activate it manually:
+## Inicio rápido
 
-    source .venv/bin/activate
+Ejecuta los comandos desde la raíz del proyecto.
 
-In VS Code, use `Ctrl` + `Shift` + `P` and select **Python: Select
-Interpreter** to choose `.venv`.
+### 1. Instalar las dependencias de Python
 
-Finally, change `name` and `description` in `pyproject.toml`.
+```bash
+uv sync
+```
 
-## Dealing with dependencies
+### 2. Configurar las claves de API
 
-To add a package, just execute:
+Crea un archivo `.env` en la raíz y sustituye los valores por tus claves:
 
-    uv add package
+```dotenv
+OPENAI_API_KEY=tu_clave_de_openai
+TYPESAFE_API_KEY=tu_clave_de_typesafe
+```
 
-To remove a package, just execute:
+### 3. Iniciar el agente
 
-    uv remove package
+```bash
+uv run python -m src.main
+```
 
-Each time a package is added or removed, the change is automatically reflected
-in `pyproject.toml` and `uv.lock`.
+El primer inicio puede descargar el modelo Whisper si no está en caché y tardar un poco
+más, luego será inmediato. Habla cuando aparezca `Listening...`; el agente muestra la
+transcripción y la respuesta en la consola y reproduce el audio. Pulsa **Ctrl+C** para
+detenerlo.
 
-Runtime dependencies belong in `[project].dependencies`. Since this repository
-is a template and currently has no runtime dependencies, that list is empty.
+Cuando aparezca `Procesando (micrófono pausado)...`, espera al siguiente
+`Listening...` para volver a hablar: durante el procesamiento y la reproducción
+no se graba el micrófono.
 
-Tools used only for development, such as formatters, linters, test runners, and
-documentation generators, belong in the `dev` dependency group. Add or remove a
-development dependency with:
+## Configuración
 
-    uv add --dev package
-    uv remove --dev package
+Edita [src/config.py](./src/config.py) para cambiar los valores del agente:
 
-The `dev` group is installed by `uv sync` by default. To install only runtime
-dependencies, without development tools, run:
+| Opción | Valor por defecto |
+| :--- | :--- |
+| `STTConfig.model` | `small` |
+| `STTConfig.language` | `es` |
+| `VADConfig.audio_threshold` | `0.1` |
+| `VADConfig.sample_rate` | `16000` Hz |
+| `VADConfig.jev_threshold` | `0.25` |
+| `VADConfig.stop_words` | `("bueno", "eh", "mm", "este")` |
+| `LLMConfig.model` | `gpt-4o-mini` |
+| `TTSConfig.voice` | `es-ES-AlvaroNeural` |
+| `AgentConfig.silence_duration` | `1.0` segundos |
+| `AgentConfig.max_duration` | `30.0` segundos |
 
-    uv sync --no-dev
+`LLMConfig.system_prompt` define las instrucciones del asistente; por defecto,
+pide respuestas breves en español y sin Markdown.
 
-You can also create additional named groups when useful:
+`VADConfig.audio_threshold` controla el corte de volumen de SoX para detectar
+pausas: `0.1` equivale a `10%`. `VADConfig.stop_words` contiene las muletillas que
+aplazan la respuesta; se ignoran las mayúsculas y la puntuación.
 
-    uv add --group docs package
-    uv remove --group docs package
+[src/vad.py](./src/vad.py) usa el modelo `jev-latest` de TypeSafe para decidir
+si el texto acumulado está listo para recibir una respuesta.
+`VADConfig.jev_threshold` establece la puntuación mínima para responder.
 
-To include an additional group during synchronization, run:
+`AgentConfig` define los tiempos de grabación en segundos.
+[src/main.py](./src/main.py) pasa estos valores a `voice_agent.run()`.
 
-    uv sync --group <name of the group>
+## Flujo de un turno
 
-Dependency groups are declared in the `[dependency-groups]` section of
-`pyproject.toml`.
+```mermaid
+sequenceDiagram
+    actor Usuario
+    participant Agente as VoiceAgent
+    participant STT
+    participant Detector as Detector de turno
+    participant LLM
+    participant TTS
 
-You can configure Pylint, Mypy, or other development tools in `pyproject.toml`.
+    loop Hasta Ctrl+C
+        Usuario->>Agente: Voz
+        Agente->>Agente: Grabar hasta una pausa o el tiempo máximo
+        Agente->>STT: Audio grabado
+        STT-->>Agente: Texto
+        Agente->>Agente: Acumular texto
+        Agente->>Detector: Evaluar texto con muletillas y Jev
+        Detector-->>Agente: Esperar o responder
 
-## Saving Tokens with LLMs
+        alt Esperar
+            Note over Agente: Conservar texto para la siguiente grabación
+        else Responder
+            Agente->>LLM: Texto acumulado e historial
+            LLM-->>Agente: Respuesta
+            Agente->>Agente: Vaciar el texto pendiente
+            Agente->>TTS: Sintetizar la respuesta
+            TTS-->>Agente: Audio
+            Agente-->>Usuario: Reproducir respuesta
+        end
+    end
+```
 
-- Use [rtk](https://github.com/rtk-ai/rtk):
+## Estructura del proyecto
 
-        # 1. Install for your AI tool
-        rtk init -g                     # Claude Code / Copilot (default)
-        rtk init -g --gemini            # Gemini CLI
-        rtk init -g --codex             # Codex (OpenAI)
-        rtk init -g --agent cursor      # Cursor
-        rtk init --agent windsurf       # Windsurf
-        rtk init --agent cline          # Cline / Roo Code
-        rtk init --agent kilocode       # Kilo Code
-        rtk init --agent antigravity    # Google Antigravity
-        
-        # 2. Restart your AI tool, then test
-        git status  # Automatically rewritten to rtk git status
-
-- Use [Caveman mode](https://github.com/om-patel5/Caveman-Claude).
-
-- Use lightweight models for some specific tasks like context compression. This [video](https://www.youtube.com/watch?v=NoF-YajElIM) explains it.
-
-## Sanity Checks
-
-With the ```Makefile``` you can use
-
-    make help
-
-to list the available targets,
-
-    make install
-
-to install the dependencies,
-
-    make format
-
-to run isort and Black and format the code,
-
-    make lint
-
-to check the source code and tests with isort, Black, Ruff, Bandit, Mypy,
-Flake8, Complexipy, and Pylint without modifying any files,
-
-    make test
-
-to run the tests,
-
-    make check
-
-to run linting and tests,
-
-    make clean
-
-to delete "trash" directories like `__pycache__`. Formatting and cleanup remain
-explicit operations so that checks do not modify the working tree.
-
-By default, Pylint fails under a mark of 9.5 and complete test coverage is not
-required. However, it is good practice to periodically aim for a 10/10 Pylint
-score and 100% test coverage. To see which lines are not covered, run:
-
-    uv run pytest --cov-report term-missing
-
-and they will be shown.
-
-## Others
-
-To preview the documentation, run:
-
-    uv run mkdocs serve
+| Archivo | Responsabilidad |
+| :--- | :--- |
+| [src/main.py](./src/main.py) | Carga `.env`, crea los componentes e inicia el agente. |
+| [src/voice_agent.py](./src/voice_agent.py) | Acumula transcripciones y coordina la grabación, la respuesta y la reproducción. |
+| [src/vad.py](./src/vad.py) | Decide el fin del turno con muletillas y Jev. |
+| [src/stt.py](./src/stt.py) | Carga el WAV y lo transcribe con el modelo Whisper. |
+| [src/llm.py](./src/llm.py) | Consulta al LLM y conserva el historial de conversación. |
+| [src/tts.py](./src/tts.py) | Sintetiza la respuesta en un archivo MP3. |
+| [src/config.py](./src/config.py) | Define los valores de configuración. |

@@ -1,23 +1,19 @@
-.PHONY: help install format lint test check clean
+.PHONY: help install format lint check clean
 
 .DEFAULT_GOAL := help
 
 UV ?= uv
 SRC_DIR ?= src
-TEST_DIR ?= tests
-PYTHON_PATHS ?= $(SRC_DIR) $(TEST_DIR)
+PYTHON_PATHS ?= $(SRC_DIR)
 PYTHON_FILES = $(shell find $(PYTHON_PATHS) -type f -name '*.py')
 FAIL_UNDER ?= 9.5
-FAIL_UNDER_TESTS ?= 9.5
-PYLINT_TEST_DISABLE ?= redefined-outer-name
 
 help:
 	@echo "Available targets:"
 	@echo "  make install  Synchronize the virtual environment"
-	@echo "  make format   Format source code and tests"
+	@echo "  make format   Format source code"
 	@echo "  make lint     Run all static checks without modifying files"
-	@echo "  make test     Run the test suite"
-	@echo "  make check    Run lint and tests"
+	@echo "  make check    Run lint"
 	@echo "  make clean    Remove generated Python and tool caches"
 
 install:
@@ -35,19 +31,13 @@ lint:
 		$(UV) run black --check --quiet "$$file"; \
 	done
 	$(UV) run bandit -r $(SRC_DIR)
-	$(UV) run bandit -r $(TEST_DIR) --skip B101
 	$(UV) run mypy $(PYTHON_PATHS)
 	$(UV) run flake8 $(PYTHON_PATHS)
 	$(UV) run ruff check $(PYTHON_PATHS)
 	$(UV) run complexipy $(PYTHON_PATHS)
 	$(UV) run pylint --fail-under=$(FAIL_UNDER) $(SRC_DIR)
-	$(UV) run pylint --fail-under=$(FAIL_UNDER_TESTS) \
-		--disable=$(PYLINT_TEST_DISABLE) $(TEST_DIR)
 
-test:
-	$(UV) run pytest $(TEST_DIR)
-
-check: lint test
+check: lint
 
 clean:
 	find $(PYTHON_PATHS) -type d \( \
