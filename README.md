@@ -93,7 +93,7 @@ sequenceDiagram
     actor Usuario
     participant Agente as VoiceAgent
     participant STT
-    participant Detector as Detector de turno
+    participant Detector as VAD
     participant LLM
     participant TTS
 
